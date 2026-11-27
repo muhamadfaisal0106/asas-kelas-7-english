@@ -2204,18 +2204,41 @@
       const jitterMs = attempt === 0 ? Math.floor(Math.random() * 2500) : Math.pow(2, attempt) * 1500;
 
       setTimeout(() => {
+        const statusText = record.isForced ? `Terkunci Otomatis (${record.reasonMessage})` : 'Selesai Normal';
         const payload = {
+          // Format Bahasa Indonesia
           waktuSelesai: record.finishedAt,
           nama: record.name,
+          namaSiswa: record.name,
           kelas: record.className,
           noPeserta: record.number,
+          nomorPeserta: record.number,
           skorPG: record.scoreA,
           skorPGK: record.scoreB,
           skorMenjodohkan: record.scoreC,
           skorEssay: record.scoreD,
           totalSkor: record.totalScore,
+          skorTotal: record.totalScore,
+          nilai: record.totalScore,
           pelanggaran: record.violations,
-          status: record.isForced ? `Terkunci Otomatis (${record.reasonMessage})` : 'Selesai Normal',
+          status: statusText,
+          // Format Bahasa Inggris (Alias agar cocok dengan semua versi Apps Script)
+          timestamp: record.finishedAt,
+          finishedAt: record.finishedAt,
+          name: record.name,
+          studentName: record.name,
+          className: record.className,
+          class: record.className,
+          number: record.number,
+          studentNumber: record.number,
+          scoreA: record.scoreA,
+          scoreB: record.scoreB,
+          scoreC: record.scoreC,
+          scoreD: record.scoreD,
+          totalScore: record.totalScore,
+          score: record.totalScore,
+          violations: record.violations,
+          // Jawaban Essay 31-35
           essay31: record.essays[31],
           essay32: record.essays[32],
           essay33: record.essays[33],
