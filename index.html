@@ -2246,7 +2246,14 @@
           essay35: record.essays[35]
         };
 
-        fetch(GOOGLE_SHEETS_WEBAPP_URL, {
+        // Kirim parameter lewat URL query string SEKALIGUS body JSON agar terbaca baik oleh e.parameter maupun e.postData di Google Apps Script
+        const queryParams = new URLSearchParams();
+        Object.keys(payload).forEach(key => {
+          queryParams.append(key, String(payload[key]));
+        });
+        const targetUrl = `${GOOGLE_SHEETS_WEBAPP_URL}?${queryParams.toString()}`;
+
+        fetch(targetUrl, {
           method: 'POST',
           mode: 'no-cors',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -2268,21 +2275,14 @@
     // =========================================================================
     // 12. PENYIMPANAN LOKAL & PANEL REKAP NILAI GURU
     // =========================================================================
-    function getSavedRecords() {
-      try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-      } catch {
-        return [];
-      }
-    }
-
     function saveResultRecord(record) {
-      const list = getSavedRecords();
-      list.unshift(record);
       try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        list.unshift(record);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
       } catch (e) {
-        console.error('Gagal menyimpan rekap lokal:', e);
+        console.error('Gagal menyimpan ke localStorage:', e);
       }
     }
 
@@ -2291,6 +2291,7 @@
       const modal = document.getElementById('teacherPinModal');
       modal.classList.remove('hidden');
       modal.classList.add('flex');
+      setTimeout(() => document.getElementById('teacherPinInput').focus(), 100);
     }
 
     function closeTeacherLogin() {
@@ -2302,33 +2303,16 @@
     function verifyTeacherPin() {
       const pin = document.getElementById('teacherPinInput').value.trim();
       if (pin !== TEACHER_PIN) {
-        closeTeacherLogin();
         showCustomModal({
-          title: 'PIN Salah',
-          message: 'Kode otorisasi guru tidak sesuai.',
+          title: 'PIN Tidak Valid',
+          message: 'Kode otorisasi yang Anda masukkan salah.',
           icon: 'fa-lock',
           iconBg: 'bg-red-100 text-red-700'
         });
         return;
       }
       closeTeacherLogin();
-      openTeacherPanel();
-    }
-
-    function openTeacherPanel() {
-      document.getElementById('loginSection').classList.add('hidden');
-      document.getElementById('resultSection').classList.add('hidden');
-      document.getElementById('teacherPanelSection').classList.remove('hidden');
-      renderTeacherTable();
-    }
-
-    function closeTeacherPanel() {
-      document.getElementById('teacherPanelSection').classList.add('hidden');
-      if (localStorage.getItem(DEVICE_LOCK_KEY)) {
-        checkDeviceLockOnLoad();
-      } else {
-        document.getElementById('loginSection').classList.remove('hidden');
-      }
+      renderTeacherPanel();
     }
 
     function openStudentUnlockModal() {
@@ -2336,6 +2320,7 @@
       const modal = document.getElementById('studentUnlockModal');
       modal.classList.remove('hidden');
       modal.classList.add('flex');
+      setTimeout(() => document.getElementById('supervisorUnlockPinInput').focus(), 100);
     }
 
     function closeStudentUnlockModal() {
@@ -2347,89 +2332,102 @@
     function verifySupervisorUnlock() {
       const pin = document.getElementById('supervisorUnlockPinInput').value.trim();
       if (pin !== TEACHER_PIN) {
-        closeStudentUnlockModal();
         showCustomModal({
-          title: 'PIN Pengawas Salah',
-          message: 'Kode PIN pengawas tidak valid. Silakan hubungi guru pengawas ujian.',
+          title: 'PIN Salah',
+          message: 'Kode otorisasi tidak sesuai.',
           icon: 'fa-lock',
           iconBg: 'bg-red-100 text-red-700'
         });
         return;
       }
       closeStudentUnlockModal();
-      performDeviceUnlock();
+      resetExamToLoginScreen();
     }
 
     function unlockDeviceForNextStudent() {
+      resetExamToLoginScreen();
       showCustomModal({
-        title: 'Buka Kunci Perangkat?',
-        message: 'Perangkat ini akan dibuka kuncinya agar siswa dapat mengerjakan ujian kembali. Data rekap nilai sebelumnya tetap tersimpan.',
+        title: 'Kunci Perangkat Dibuka',
+        message: 'Perangkat siap digunakan kembali untuk sesi ujian baru.',
         icon: 'fa-unlock-keyhole',
-        iconBg: 'bg-amber-100 text-amber-700',
-        showCancel: true,
-        confirmText: 'Ya, Buka Kunci',
-        onConfirm: () => {
-          performDeviceUnlock();
-          document.getElementById('teacherPanelSection').classList.add('hidden');
-        }
-      });
-    }
-
-    function performDeviceUnlock() {
-      try {
-        localStorage.removeItem(DEVICE_LOCK_KEY);
-      } catch (e) {}
-      examState.isSubmitted = false;
-      examState.isActive = false;
-      examState.violations = 0;
-
-      document.getElementById('resultSection').classList.add('hidden');
-      document.getElementById('teacherPanelSection').classList.add('hidden');
-      document.getElementById('schoolHeader').classList.remove('hidden');
-      document.getElementById('loginSection').classList.remove('hidden');
-      document.getElementById('studentLoginForm').reset();
-
-      showCustomModal({
-        title: 'Perangkat Dibuka',
-        message: 'Kunci perangkat berhasil dibuka. Silakan isi data peserta untuk memulai ujian kembali.',
-        icon: 'fa-circle-check',
         iconBg: 'bg-emerald-100 text-emerald-700'
       });
     }
 
-    function renderTeacherTable() {
-      const tbody = document.getElementById('teacherTableBody');
-      const records = getSavedRecords();
+    function resetExamToLoginScreen() {
+      try {
+        localStorage.removeItem(DEVICE_LOCK_KEY);
+      } catch (e) {}
 
-      if (records.length === 0) {
+      // Reset seluruh state ujian agar bersih 100% saat pengerjaan ulang
+      clearInterval(examState.timerInterval);
+      examState.isActive = false;
+      examState.isSubmitted = false;
+      examState.currentIdx = 0;
+      examState.answers = {};
+      examState.doubts = {};
+      examState.violations = 0;
+      examState.remainingSeconds = 120 * 60;
+      examState.lastResultRecord = null;
+
+      // Kosongkan form input login siswa
+      const form = document.getElementById('studentLoginForm');
+      if (form) form.reset();
+
+      // Pastikan semua layar lain tertutup dan layar Login muncul penuh
+      const examSec = document.getElementById('examSection');
+      examSec.classList.add('hidden');
+      examSec.classList.remove('flex');
+
+      document.getElementById('resultSection').classList.add('hidden');
+      document.getElementById('teacherPanelSection').classList.add('hidden');
+      document.getElementById('schoolHeader').classList.remove('hidden');
+
+      const loginSec = document.getElementById('loginSection');
+      loginSec.classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function renderTeacherPanel() {
+      document.getElementById('loginSection').classList.add('hidden');
+      document.getElementById('resultSection').classList.add('hidden');
+      document.getElementById('examSection').classList.add('hidden');
+      document.getElementById('schoolHeader').classList.remove('hidden');
+      document.getElementById('teacherPanelSection').classList.remove('hidden');
+
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      const tbody = document.getElementById('teacherTableBody');
+
+      if (list.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="11" class="p-8 text-center text-slate-400 text-sm">
-              Belum ada data siswa yang mengumpulkan ujian di perangkat ini.
+            <td colspan="11" class="p-8 text-center text-slate-400 font-medium">
+              Belum ada data hasil ujian yang tersimpan di perangkat ini.
             </td>
           </tr>
         `;
         return;
       }
 
-      tbody.innerHTML = records.map((r, i) => `
+      tbody.innerHTML = list.map((rec, idx) => `
         <tr class="hover:bg-slate-50">
-          <td class="p-3 font-semibold">${i + 1}</td>
-          <td class="p-3 font-bold text-slate-900">${r.name}</td>
-          <td class="p-3">${r.className}</td>
-          <td class="p-3">${r.number}</td>
-          <td class="p-3 font-semibold text-blue-700">${r.scoreA}</td>
-          <td class="p-3 font-semibold text-blue-700">${r.scoreB}</td>
-          <td class="p-3 font-semibold text-blue-700">${r.scoreC}</td>
-          <td class="p-3 font-extrabold text-emerald-700 text-base">${r.totalScore}</td>
+          <td class="p-3 font-semibold text-slate-600">${idx + 1}</td>
+          <td class="p-3 font-bold text-slate-900">${rec.name}</td>
+          <td class="p-3 font-semibold text-slate-700">${rec.className}</td>
+          <td class="p-3 text-slate-600">${rec.number}</td>
+          <td class="p-3 font-bold text-blue-700">${rec.scoreA}</td>
+          <td class="p-3 font-bold text-indigo-700">${rec.scoreB}</td>
+          <td class="p-3 font-bold text-purple-700">${rec.scoreC}</td>
+          <td class="p-3 font-extrabold text-emerald-700 text-base">${rec.totalScore}</td>
           <td class="p-3">
-            <span class="px-2 py-0.5 rounded-full text-xs font-bold ${r.violations >= 3 ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700'}">
-              ${r.violations}/3
+            <span class="px-2 py-0.5 rounded-full text-xs font-bold ${rec.violations > 0 ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}">
+              ${rec.violations}x
             </span>
           </td>
-          <td class="p-3 text-xs text-slate-500">${r.finishedAt}</td>
+          <td class="p-3 text-xs text-slate-500">${rec.finishedAt}</td>
           <td class="p-3">
-            <button onclick="viewEssayDetail(${r.id})" class="px-3 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-bold cursor-pointer">
+            <button onclick="viewEssayDetails(${rec.id})" class="px-2.5 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-bold cursor-pointer">
               Lihat Essay
             </button>
           </td>
@@ -2437,19 +2435,25 @@
       `).join('');
     }
 
-    function viewEssayDetail(recordId) {
-      const r = getSavedRecords().find(item => item.id === recordId);
-      if (!r) return;
-      const essayHtml = [31, 32, 33, 34, 35].map(num => `
-        <div class="text-left mb-3 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-          <p class="text-xs font-extrabold text-blue-900">Soal No. ${num}:</p>
-          <p class="text-xs text-slate-700 mt-1 whitespace-pre-wrap">${r.essays[num] || '-'}</p>
+    function viewEssayDetails(recordId) {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      const rec = list.find(item => item.id === recordId);
+      if (!rec) return;
+
+      const essayHTML = `
+        <div class="text-left space-y-2.5 max-h-72 overflow-y-auto pr-1 text-xs">
+          <div class="p-2.5 bg-slate-50 rounded-lg border border-slate-200"><strong>31 (Family):</strong><br/>${rec.essays[31]}</div>
+          <div class="p-2.5 bg-slate-50 rounded-lg border border-slate-200"><strong>32 (Identity):</strong><br/>${rec.essays[32]}</div>
+          <div class="p-2.5 bg-slate-50 rounded-lg border border-slate-200"><strong>33 (Person):</strong><br/>${rec.essays[33]}</div>
+          <div class="p-2.5 bg-slate-50 rounded-lg border border-slate-200"><strong>34 (Food):</strong><br/>${rec.essays[34]}</div>
+          <div class="p-2.5 bg-slate-50 rounded-lg border border-slate-200"><strong>35 (Public Place):</strong><br/>${rec.essays[35]}</div>
         </div>
-      `).join('');
+      `;
 
       showCustomModal({
-        title: `Jawaban Essay: ${r.name} (${r.className})`,
-        message: `<div class="max-h-72 overflow-y-auto pr-1">${essayHtml}</div>`,
+        title: `Jawaban Uraian: ${rec.name}`,
+        message: essayHTML,
         icon: 'fa-file-lines',
         iconBg: 'bg-blue-100 text-blue-700',
         confirmText: 'Tutup'
@@ -2457,62 +2461,80 @@
     }
 
     function exportTeacherCSV() {
-      const records = getSavedRecords();
-      if (records.length === 0) {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      if (list.length === 0) {
         showCustomModal({
           title: 'Data Kosong',
-          message: 'Belum ada data hasil ujian untuk diekspor.',
+          message: 'Belum ada data hasil ujian untuk diunduh.',
           icon: 'fa-circle-info',
           iconBg: 'bg-amber-100 text-amber-700'
         });
         return;
       }
 
-      const headers = ['No', 'Nama Siswa', 'Kelas', 'No Peserta', 'Skor PG (30)', 'Skor PGK (45)', 'Skor Menjodohkan (15)', 'Skor Essay (0)', 'Total Skor (90)', 'Pelanggaran', 'Waktu Selesai', 'Essay 31', 'Essay 32', 'Essay 33', 'Essay 34', 'Essay 35'];
-      const rows = records.map((r, i) => [
+      const headers = [
+        'No', 'Nama Siswa', 'Kelas', 'No Peserta',
+        'Skor PG (30)', 'Skor PGK (45)', 'Skor Menjodohkan (15)', 'Skor Essay (0)',
+        'Total Skor (90)', 'Pelanggaran', 'Waktu Selesai',
+        'Essay 31', 'Essay 32', 'Essay 33', 'Essay 34', 'Essay 35'
+      ];
+
+      const escapeCSV = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
+      const rows = list.map((rec, i) => [
         i + 1,
-        `"${(r.name || '').replace(/"/g, '""')}"`,
-        `"${(r.className || '').replace(/"/g, '""')}"`,
-        `"${(r.number || '').replace(/"/g, '""')}"`,
-        r.scoreA,
-        r.scoreB,
-        r.scoreC,
-        r.scoreD,
-        r.totalScore,
-        r.violations,
-        `"${r.finishedAt}"`,
-        `"${(r.essays[31] || '').replace(/"/g, '""')}"`,
-        `"${(r.essays[32] || '').replace(/"/g, '""')}"`,
-        `"${(r.essays[33] || '').replace(/"/g, '""')}"`,
-        `"${(r.essays[34] || '').replace(/"/g, '""')}"`,
-        `"${(r.essays[35] || '').replace(/"/g, '""')}"`
-      ].join(','));
+        rec.name,
+        rec.className,
+        rec.number,
+        rec.scoreA,
+        rec.scoreB,
+        rec.scoreC,
+        0,
+        rec.totalScore,
+        rec.violations,
+        rec.finishedAt,
+        rec.essays[31],
+        rec.essays[32],
+        rec.essays[33],
+        rec.essays[34],
+        rec.essays[35]
+      ].map(escapeCSV).join(','));
 
       const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `Rekap_ASAS_Bahasa_Inggris_VII_${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Rekap_ASAS_Bahasa_Inggris_VII_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       URL.revokeObjectURL(url);
     }
 
     function clearTeacherRecords() {
       showCustomModal({
-        title: 'Hapus Semua Data Lokal?',
-        message: 'Tindakan ini akan menghapus seluruh riwayat nilai siswa yang tersimpan di browser perangkat ini.',
+        title: 'Hapus Semua Rekap Nilai?',
+        message: 'Tindakan ini akan menghapus seluruh data hasil ujian yang tersimpan di perangkat ini.',
         icon: 'fa-trash',
         iconBg: 'bg-red-100 text-red-700',
         showCancel: true,
         confirmText: 'Ya, Hapus Semua',
         onConfirm: () => {
           localStorage.removeItem(STORAGE_KEY);
-          renderTeacherTable();
+          renderTeacherPanel();
         }
       });
+    }
+
+    function closeTeacherPanel() {
+      document.getElementById('teacherPanelSection').classList.add('hidden');
+      if (localStorage.getItem(DEVICE_LOCK_KEY)) {
+        checkDeviceLockOnLoad();
+      } else {
+        document.getElementById('loginSection').classList.remove('hidden');
+      }
     }
   </script>
 </body>
