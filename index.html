@@ -2088,22 +2088,19 @@
       examState.isActive = false;
       clearInterval(examState.timerInterval);
 
-      document.body.classList.remove('exam-locked');
-      exitFullscreenSafe();
-
-      // Hitung Skor per Bagian
-      let scoreA = 0;
-      let scoreB = 0;
-      let scoreC = 0;
+      // Hitung Skor & Jumlah Benar per Bagian
+      let scoreA = 0, correctA = 0;
+      let scoreB = 0, correctB = 0;
+      let scoreC = 0, correctC = 0;
       const scoreD = 0; // Essay 31-35 bernilai 0 pada sistem otomatis
 
       QUESTIONS.forEach(q => {
         if (q.type === 'essay') return;
         const userAns = examState.answers[q.id];
         if (typeof userAns === 'number' && userAns === q.answer) {
-          if (q.section === 'A') scoreA += 3;
-          if (q.section === 'B') scoreB += 3;
-          if (q.section === 'C') scoreC += 3;
+          if (q.section === 'A') { scoreA += 3; correctA += 1; }
+          if (q.section === 'B') { scoreB += 3; correctB += 1; }
+          if (q.section === 'C') { scoreC += 3; correctC += 1; }
         }
       });
 
@@ -2118,6 +2115,9 @@
         name: examState.student.name,
         className: examState.student.className,
         number: examState.student.number,
+        correctA,
+        correctB,
+        correctC,
         scoreA,
         scoreB,
         scoreC,
@@ -2213,6 +2213,9 @@
           kelas: record.className,
           noPeserta: record.number,
           nomorPeserta: record.number,
+          benarPG: record.correctA ?? Math.round(record.scoreA / 3),
+          benarPGK: record.correctB ?? Math.round(record.scoreB / 3),
+          benarMenjodohkan: record.correctC ?? Math.round(record.scoreC / 3),
           skorPG: record.scoreA,
           skorPGK: record.scoreB,
           skorMenjodohkan: record.scoreC,
@@ -2231,6 +2234,9 @@
           class: record.className,
           number: record.number,
           studentNumber: record.number,
+          correctA: record.correctA ?? Math.round(record.scoreA / 3),
+          correctB: record.correctB ?? Math.round(record.scoreB / 3),
+          correctC: record.correctC ?? Math.round(record.scoreC / 3),
           scoreA: record.scoreA,
           scoreB: record.scoreB,
           scoreC: record.scoreC,
