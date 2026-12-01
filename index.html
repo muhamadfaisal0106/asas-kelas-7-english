@@ -2,7 +2,9 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <title>CBT ASAS Ganjil Bahasa Inggris VII - SMP Plus Islam Al-Fahd</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -14,11 +16,13 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
 
   <style>
-    body {
+    html, body {
       font-family: 'Inter', sans-serif;
       background-color: #f1f5f9;
       color: #1e293b;
       overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-text-size-adjust: 100%;
     }
 
     /* Proteksi Anti-Copy dan Seleksi Teks saat Ujian Berlangsung */
@@ -72,7 +76,7 @@
   <!-- =====================================================================
        HALAMAN 2: RUANG UJIAN CBT (FIXED VIEWPORT SPLIT-SCREEN WORKSPACE)
   ====================================================================== -->
-  <div id="examSection" class="hidden flex-col h-screen max-h-screen overflow-hidden bg-slate-100 select-none">
+  <div id="examSection" class="hidden flex-col h-[100dvh] max-h-[100dvh] overflow-hidden bg-slate-100 select-none">
     <!-- Top Bar Ujian -->
     <div class="flex-shrink-0 bg-[#071e54] text-white shadow-md border-b-2 border-orange-500 z-40">
       <div class="max-w-full mx-auto px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -135,7 +139,7 @@
     </div>
 
     <!-- Workspace Utama CBT: Di HP fokus 100% ke Gambar & Soal (Panel Nomor jadi Popup Drawer) -->
-    <div class="flex-grow min-h-0 max-w-full w-full mx-auto p-2 sm:p-4 flex flex-col lg:grid lg:grid-cols-12 gap-2.5 sm:gap-4 overflow-y-auto lg:overflow-hidden">
+    <div id="examWorkspaceScroll" class="flex-grow min-h-0 max-w-full w-full mx-auto p-2 sm:p-4 flex flex-col lg:grid lg:grid-cols-12 gap-2.5 sm:gap-4 overflow-y-auto lg:overflow-hidden">
       
       <!-- Kolom Kiri (5 Kolom di Desktop, Lebar Penuh & Luas di HP): Stimulus / Gambar / Teks Bacaan -->
       <div id="stimulusPaneWrapper" class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col flex-shrink-0 lg:flex-shrink lg:min-h-0 overflow-hidden">
@@ -167,7 +171,7 @@
         </div>
 
         <!-- Area Pertanyaan & Opsi (Scrollable Internal) -->
-        <div class="flex-grow overflow-y-auto p-3.5 sm:p-4">
+        <div id="questionScrollArea" class="flex-grow overflow-y-auto p-3.5 sm:p-4">
           <div id="questionPrompt" class="text-slate-900 font-semibold text-sm sm:text-base leading-relaxed mb-3.5"></div>
           <div id="answerOptionsContainer" class="space-y-2.5"></div>
         </div>
@@ -1538,7 +1542,10 @@
       maxViolations: 3,
       remainingSeconds: 120 * 60, // 120 menit = 7200 detik
       timerInterval: null,
-      lastResultRecord: null
+      lastResultRecord: null,
+      wakeLockSentinel: null,
+      initialScreenWidth: 0,
+      initialScreenHeight: 0
     };
 
     const VALID_TOKEN = 'ALFAHD2026';
@@ -1709,14 +1716,34 @@
 
       // Kunci Seleksi Teks & Masuk Layar Penuh
       document.body.classList.add('exam-locked');
+      examState.initialScreenWidth = window.innerWidth;
+      examState.initialScreenHeight = window.innerHeight;
       requestFullscreenSafe();
+      enableScreenWakeLock();
+      startMultiWindowMonitor();
 
       // Render Soal Pertama & Mulai Timer
       renderCurrentQuestion();
       startExamTimer();
     }
 
+    function isAppleMobileDevice() {
+      return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    }
+
+    function supportsNativeFullscreen() {
+      const elem = document.documentElement;
+      return Boolean(
+        document.fullscreenEnabled ||
+        document.webkitFullscreenEnabled ||
+        elem.requestFullscreen ||
+        elem.webkitRequestFullscreen
+      ) && !isAppleMobileDevice();
+    }
+
     function requestFullscreenSafe() {
+      if (!supportsNativeFullscreen()) return;
       const elem = document.documentElement;
       if (elem.requestFullscreen) {
         elem.requestFullscreen().catch(() => {});
@@ -1736,55 +1763,95 @@
     }
 
     // =========================================================================
-    // 7. SISTEM ANTI-CURANG (DETEKSI PINDAH TAB, EXIT FULLSCREEN, KLIK KANAN)
+    // 6B. SCREEN WAKE LOCK (MENJAGA LAYAR HP/TABLET TETAP MENYALA SAAT UJIAN)
+    // =========================================================================
+    async function enableScreenWakeLock() {
+      if (!examState.isActive || examState.isSubmitted) return;
+      try {
+        if ('wakeLock' in navigator) {
+          examState.wakeLockSentinel = await navigator.wakeLock.request('screen');
+          examState.wakeLockSentinel.addEventListener('release', () => {
+            examState.wakeLockSentinel = null;
+          });
+        }
+      } catch (err) {
+        // Fallback aman jika browser membatasi wakeLock
+      }
+    }
+
+    function releaseScreenWakeLock() {
+      try {
+        if (examState.wakeLockSentinel) {
+          examState.wakeLockSentinel.release();
+          examState.wakeLockSentinel = null;
+        }
+      } catch (err) {}
+    }
+
+    // Aktifkan kembali Wake Lock saat layar disentuh jika sempat terlepas
+    ['touchstart', 'click'].forEach(evtName => {
+      document.addEventListener(evtName, () => {
+        if (examState.isActive && !examState.isSubmitted && !examState.wakeLockSentinel) {
+          enableScreenWakeLock();
+        }
+      }, { passive: true });
+    });
+
+    // =========================================================================
+    // 7. SISTEM ANTI-CURANG (DETEKSI PINDAH TAB, EXIT FULLSCREEN, DOUBLE WINDOW)
     // =========================================================================
     let lastViolationTimestamp = 0;
+    // Event 3B: Deteksi Split-Screen / Double Window / Slide Over / Floating Window pada iPhone, iPad & Android
+    let multiWindowCheckInterval = null;
 
-    function registerViolation(reasonText) {
+    function checkSplitOrFloatingWindow() {
       if (!examState.isActive || examState.isSubmitted) return;
 
-      // Debounce 1.5 detik agar event blur + visibilitychange tidak terhitung ganda bersamaan
-      const now = Date.now();
-      if (now - lastViolationTimestamp < 1500) return;
-      lastViolationTimestamp = now;
+      // Abaikan jika keyboard virtual HP sedang terbuka saat mengetik jawaban Essay
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      if (activeTag === 'TEXTAREA' || activeTag === 'INPUT') return;
 
-      examState.violations += 1;
-      const headerCountEl = document.getElementById('headerViolationCount');
-      const overlayCountEl = document.getElementById('overlayViolationCount');
-      const reasonEl = document.getElementById('violationReasonText');
-      const overlay = document.getElementById('antiCheatOverlay');
+      const screenW = window.screen.width || window.screen.availWidth || window.innerWidth;
+      const screenH = window.screen.height || window.screen.availHeight || window.innerHeight;
+      const currentW = window.innerWidth;
+      const currentH = window.innerHeight;
 
-      if (headerCountEl) headerCountEl.textContent = `${examState.violations}/${examState.maxViolations}`;
-      if (overlayCountEl) overlayCountEl.textContent = examState.violations;
-      if (reasonEl) reasonEl.textContent = reasonText;
+      // Normalisasi orientasi portrait/landscape (agar rotasi layar biasa tidak salah deteksi)
+      const screenLong = Math.max(screenW, screenH);
+      const screenShort = Math.min(screenW, screenH);
+      const winLong = Math.max(currentW, currentH);
+      const winShort = Math.min(currentW, currentH);
 
-      if (examState.violations >= examState.maxViolations) {
-        // Kunci & Kumpulkan Paksa
-        if (overlay) {
-          overlay.classList.add('hidden');
-          overlay.classList.remove('flex');
+      const shortRatio = winShort / screenShort;
+      const longRatio = winLong / screenLong;
+
+      // Di iPad/iPhone (Slide Over / Split View) & Android (Pop-up / Split Screen),
+      // dimensi jendela browser akan menyusut signifikan dibanding layar fisik perangkat
+      if (shortRatio < 0.82 || longRatio < 0.72) {
+        registerViolation('Layar Mengambang (Floating / Slide Over) atau Split Screen terdeteksi! Tutup jendela kedua dan gunakan 1 layar penuh.');
+      }
+    }
+
+    function startMultiWindowMonitor() {
+      if (multiWindowCheckInterval) clearInterval(multiWindowCheckInterval);
+      // Pengecekan berkala setiap 1.2 detik selama ujian berlangsung
+      multiWindowCheckInterval = setInterval(checkSplitOrFloatingWindow, 1200);
+    }
+
+    let resizeCheckTimeout = null;
+    window.addEventListener('resize', () => {
+      if (!examState.isActive || examState.isSubmitted) return;
+      clearTimeout(resizeCheckTimeout);
+      resizeCheckTimeout = setTimeout(checkSplitOrFloatingWindow, 350);
+    });
+
+    // Event 3C: Blokir Picture-in-Picture (Video Mengambang)
+    document.addEventListener('enterpictureinpicture', (e) => {
+      if (examState.isActive && !examState.isSubmitted) {
+        if (document.exitPictureInPicture) {
+          document.exitPictureInPicture().catch(() => {});
         }
-        submitExam(true, 'Ujian otomatis terkunci & dikumpulkan karena mencapai batas maksimal 3 kali pelanggaran keluar dari web/layar ujian.');
-      } else if (overlay) {
-        // Tampilkan Layar Peringatan Merah
-        overlay.classList.remove('hidden');
-        overlay.classList.add('flex');
-      }
-    }
-
-    function resumeFullscreenExam() {
-      const overlay = document.getElementById('antiCheatOverlay');
-      if (overlay) {
-        overlay.classList.add('hidden');
-        overlay.classList.remove('flex');
-      }
-      requestFullscreenSafe();
-    }
-
-    // Event 1: Deteksi pindah tab / minimize browser
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden && examState.isActive && !examState.isSubmitted) {
-        registerViolation('Anda terdeteksi meninggalkan tab ujian atau membuka aplikasi lain!');
+        registerViolation('Fitur Layar Mengambang (Picture-in-Picture) dilarang selama ujian!');
       }
     });
 
@@ -1795,7 +1862,7 @@
       }
     });
 
-    // Event 3: Deteksi keluar dari Fullscreen (tekan ESC)
+    // Event 3: Deteksi keluar dari Fullscreen (tekan ESC / gestur keluar fullscreen)
     document.addEventListener('fullscreenchange', () => {
       if (!document.fullscreenElement && examState.isActive && !examState.isSubmitted) {
         registerViolation('Anda keluar dari Mode Layar Penuh (Fullscreen)! Klik tombol di bawah untuk melanjutkan.');
@@ -1825,6 +1892,45 @@
         e.preventDefault();
       }
     });
+
+    // Event 6: Deteksi Pindah Tab / Keluar Aplikasi (visibilitychange)
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && examState.isActive && !examState.isSubmitted) {
+        registerViolation('Anda terdeteksi meninggalkan tab/aplikasi ujian!');
+      }
+    });
+
+    function registerViolation(reasonText) {
+      if (!examState.isActive || examState.isSubmitted) return;
+
+      const now = Date.now();
+      if (now - lastViolationTimestamp < 2000) return; // Cegah penghitungan ganda dalam 2 detik
+      lastViolationTimestamp = now;
+
+      examState.violations += 1;
+      document.getElementById('headerViolationCount').textContent = `${examState.violations}/${examState.maxViolations}`;
+
+      if (examState.violations >= examState.maxViolations) {
+        document.getElementById('antiCheatOverlay').classList.add('hidden');
+        document.getElementById('antiCheatOverlay').classList.remove('flex');
+        submitExam(true, `Ujian dihentikan otomatis karena melanggar batas keamanan (${examState.maxViolations}x keluar layar ujian).`);
+        return;
+      }
+
+      document.getElementById('violationReasonText').textContent = reasonText;
+      document.getElementById('overlayViolationCount').textContent = examState.violations;
+      const overlay = document.getElementById('antiCheatOverlay');
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    }
+
+    function resumeFullscreenExam() {
+      const overlay = document.getElementById('antiCheatOverlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+      requestFullscreenSafe();
+      enableScreenWakeLock();
+    }
 
     // =========================================================================
     // 8. TIMER HITUNG MUNDUR 120 MENIT
@@ -1890,8 +1996,10 @@
         activeSecTab.classList.remove('text-blue-200');
       }
 
-      // Render Stimulus
-      document.getElementById('stimulusContainer').innerHTML = q.stimulus || '';
+      // Render Stimulus & Gulir Otomatis ke Paling Atas
+      const stimulusEl = document.getElementById('stimulusContainer');
+      stimulusEl.innerHTML = q.stimulus || '';
+      stimulusEl.scrollTop = 0;
 
       // Render Prompt Pertanyaan + Tabel Pernyataan (1)-(4) jika tipe PGK
       let promptHTML = `<div>${q.prompt}</div>`;
@@ -1968,6 +2076,13 @@
       if (mobileCounterEl) {
         mobileCounterEl.textContent = `No. ${q.id} / ${QUESTIONS.length}`;
       }
+
+      // Gulir otomatis area pertanyaan & workspace HP ke bagian atas setiap berganti soal
+      const questionScrollEl = document.getElementById('questionScrollArea');
+      if (questionScrollEl) questionScrollEl.scrollTop = 0;
+      const workspaceScrollEl = document.getElementById('examWorkspaceScroll');
+      if (workspaceScrollEl) workspaceScrollEl.scrollTop = 0;
+
       renderNavGrid();
     }
 
@@ -2087,6 +2202,9 @@
       examState.isSubmitted = true;
       examState.isActive = false;
       clearInterval(examState.timerInterval);
+      if (multiWindowCheckInterval) clearInterval(multiWindowCheckInterval);
+      releaseScreenWakeLock();
+      exitFullscreenSafe();
 
       // Hitung Skor & Jumlah Benar per Bagian
       let scoreA = 0, correctA = 0;
