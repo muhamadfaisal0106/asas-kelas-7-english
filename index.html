@@ -1698,6 +1698,8 @@
       examState.doubts = {};
       examState.violations = 0;
       examState.remainingSeconds = 120 * 60;
+      isViolationOverlayOpen = false;
+      lastViolationTimestamp = Date.now();
 
       // Update Header Info Siswa
       document.getElementById('activeStudentName').textContent = name;
@@ -1801,11 +1803,12 @@
     // 7. SISTEM ANTI-CURANG (DETEKSI PINDAH TAB, EXIT FULLSCREEN, DOUBLE WINDOW)
     // =========================================================================
     let lastViolationTimestamp = 0;
+    let isViolationOverlayOpen = false;
     // Event 3B: Deteksi Split-Screen / Double Window / Slide Over / Floating Window pada iPhone, iPad & Android
     let multiWindowCheckInterval = null;
 
     function checkSplitOrFloatingWindow() {
-      if (!examState.isActive || examState.isSubmitted) return;
+      if (!examState.isActive || examState.isSubmitted || isViolationOverlayOpen) return;
 
       // Abaikan jika keyboard virtual HP sedang terbuka saat mengetik jawaban Essay
       const activeTag = document.activeElement ? document.activeElement.tagName : '';
@@ -1840,7 +1843,7 @@
 
     let resizeCheckTimeout = null;
     window.addEventListener('resize', () => {
-      if (!examState.isActive || examState.isSubmitted) return;
+      if (!examState.isActive || examState.isSubmitted || isViolationOverlayOpen) return;
       clearTimeout(resizeCheckTimeout);
       resizeCheckTimeout = setTimeout(checkSplitOrFloatingWindow, 350);
     });
@@ -1902,21 +1905,24 @@
 
     function registerViolation(reasonText) {
       if (!examState.isActive || examState.isSubmitted) return;
+      if (isViolationOverlayOpen) return; // Abaikan pemicu ganda selama layar peringatan merah masih terbuka
 
       const now = Date.now();
-      if (now - lastViolationTimestamp < 2000) return; // Cegah penghitungan ganda dalam 2 detik
+      if (now - lastViolationTimestamp < 3500) return; // Cegah penghitungan ganda dalam 3,5 detik
       lastViolationTimestamp = now;
 
       examState.violations += 1;
       document.getElementById('headerViolationCount').textContent = `${examState.violations}/${examState.maxViolations}`;
 
       if (examState.violations >= examState.maxViolations) {
+        isViolationOverlayOpen = false;
         document.getElementById('antiCheatOverlay').classList.add('hidden');
         document.getElementById('antiCheatOverlay').classList.remove('flex');
         submitExam(true, `Ujian dihentikan otomatis karena melanggar batas keamanan (${examState.maxViolations}x keluar layar ujian).`);
         return;
       }
 
+      isViolationOverlayOpen = true;
       document.getElementById('violationReasonText').textContent = reasonText;
       document.getElementById('overlayViolationCount').textContent = examState.violations;
       const overlay = document.getElementById('antiCheatOverlay');
@@ -1925,6 +1931,8 @@
     }
 
     function resumeFullscreenExam() {
+      isViolationOverlayOpen = false;
+      lastViolationTimestamp = Date.now(); // Beri jeda aman saat kembali masuk fullscreen
       const overlay = document.getElementById('antiCheatOverlay');
       overlay.classList.add('hidden');
       overlay.classList.remove('flex');
@@ -2201,6 +2209,7 @@
       if (examState.isSubmitted) return;
       examState.isSubmitted = true;
       examState.isActive = false;
+      isViolationOverlayOpen = false;
       clearInterval(examState.timerInterval);
       if (multiWindowCheckInterval) clearInterval(multiWindowCheckInterval);
       releaseScreenWakeLock();
@@ -2493,6 +2502,7 @@
       examState.violations = 0;
       examState.remainingSeconds = 120 * 60;
       examState.lastResultRecord = null;
+      isViolationOverlayOpen = false;
 
       // Kosongkan form input login siswa
       const form = document.getElementById('studentLoginForm');
